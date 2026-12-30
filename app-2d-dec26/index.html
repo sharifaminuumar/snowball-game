@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Chale, It's Snowing!</title>
+<meta name="claude:search" content="A side-view cartoon fighting game set on a snowy Accra street at dusk. You pick a fighter, then walk, jump, punch, kick, block and throw snowballs to knock out the computer, freezing it solid. Each fighter has a snowy special move and a funny snowy finisher. Bright hand-drawn characters, falling snow, blizzards that come and go, wind gusts and power-ups. A one-on-one brawler for phones, keyboard or game controller.">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#141a4a">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Chale Snow">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Lilita+One&family=Nunito:wght@600;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body class="menu">
+<canvas id="c" aria-label="Snowball fight"></canvas>
+<div class="scrim" aria-hidden="true"></div>
+
+<section id="title" class="screen show">
+  <div class="brand">
+    <h1>Chale,<br>It's Snowing!</h1>
+    <span class="chip">Working title</span>
+    <p>Snow has fallen on Accra. Punch, kick and pelt your rival with snowballs until they freeze solid.</p>
+  </div>
+  <div class="menuCol">
+    <button id="bPlay" class="btn primary">Play vs computer</button>
+    <button class="btn soon" disabled>Online with a friend <small>Coming soon</small></button>
+    <button class="btn soon" disabled>Two on one computer <small>Coming soon</small></button>
+    <div class="pills">
+      <button class="pill" data-sfx>Sound on</button>
+      <button class="pill" data-music>Music on</button>
+      <button class="pill" id="bHow">How to play</button>
+      <button class="pill" id="bInstall" hidden>Add to Home Screen</button>
+    </div>
+  </div>
+</section>
+
+<section id="select" class="screen">
+  <h2>Pick your fighter</h2>
+  <div id="cards" class="cards" role="radiogroup" aria-label="Character"></div>
+  <div class="selRow">
+    <div id="diff" class="seg" role="radiogroup" aria-label="Computer level">
+      <button data-d="easy" role="radio">Easy</button>
+      <button data-d="medium" role="radio">Medium</button>
+      <button data-d="hard" role="radio">Hard</button>
+    </div>
+    <button id="bBack" class="btn ghost">Back</button>
+    <button id="bStart" class="btn primary">Start match</button>
+  </div>
+</section>
+
+<section id="pause" class="screen modal">
+  <div class="box">
+    <h2>Paused</h2>
+    <button id="bResume" class="btn primary">Resume</button>
+    <button id="bRestart" class="btn">Restart match</button>
+    <button id="bQuit" class="btn ghost">Quit to menu</button>
+    <p class="small help">Keys: A D move, W jump, S duck, J punch, K kick, L snowball, U special, Shift block. Controller: Square punch, Triangle kick, Cross snowball, Circle special or finisher, L1 block.</p>
+    <div class="pills"><button class="pill" data-sfx>Sound on</button><button class="pill" data-music>Music on</button></div>
+  </div>
+</section>
+
+<section id="end" class="screen modal">
+  <div class="box">
+    <h2 id="endTitle">You win!</h2>
+    <p id="endSub"></p>
+    <div id="endStats" class="stats"></div>
+    <button id="bRematch" class="btn primary">Rematch</button>
+    <div class="two"><button id="bChange" class="btn">Change fighter</button><button id="bMenu" class="btn ghost">Menu</button></div>
+  </div>
+</section>
+
+<section id="how" class="screen modal">
+  <div class="box wide">
+    <h2>How to play</h2>
+    <ol class="how">
+      <li><b>Up close:</b> punches and kicks hit hardest. Land three punches in a row for a combo, or duck and kick to sweep their legs.</li>
+      <li><b>From far:</b> throw snowballs. A quick press throws fast and straight; hold a moment for a big lob that drops on them.</li>
+      <li><b>Defend:</b> hold block to take only a little damage, duck under high punches and snowballs, or jump over a sweep.</li>
+      <li><b>Special:</b> landing hits fills the blue bar. When it says Special ready, use your fighter's snowy special move.</li>
+      <li><b>Finisher:</b> when the other fighter is down to their last bit of life, get close and press the special button (Circle, B, U or Finish) to bury them in snow and win the round. Blocking stops it.</li>
+      <li><b>Blizzard:</b> most rounds a blizzard rolls in for a while. Snowballs fly slower, everyone moves a bit slower and it gets hard to see far away. Then it clears.</li>
+      <li><b>Snowballs:</b> you carry 3. Duck to scoop more. Hit a hot cocoa in the sky to get health back.</li>
+    </ol>
+    <div class="ctl">
+      <div><b>Phone</b><span>Drag on the left side to move, up to jump, down to duck. Buttons on the right punch, kick, throw, block and use your special.</span></div>
+      <div><b>Keyboard</b><span>A and D move, W or Space jumps, S ducks. J punch, K kick, L snowball, U special, hold Shift or I to block.</span></div>
+      <div><b>Controller</b><span>Stick or d-pad moves, up jumps, down ducks. Square (X) punch, Triangle (Y) kick, Cross (A) snowball, Circle (B) special, hold L1 or R1 to block. Start pauses.</span></div>
+    </div>
+    <button id="bHowBack" class="btn primary">Got it</button>
+  </div>
+</section>
+
+<section id="installHelp" class="screen modal">
+  <div class="box wide">
+    <h2>Add it to your Home Screen</h2>
+    <ol class="how">
+      <li><b>Android (Chrome):</b> tap the three-dot menu, then Add to Home screen or Install app.</li>
+      <li><b>iPhone (Safari):</b> tap the Share button, then Add to Home Screen.</li>
+    </ol>
+    <p class="small">It then opens full screen from its own icon, like an app.</p>
+    <button id="bInstallBack" class="btn primary">Done</button>
+  </div>
+</section>
+
+<div id="banner" aria-live="polite"><div class="big"></div><div class="sub"></div></div>
+
+<div id="rotate">
+  <div class="phone" aria-hidden="true"></div>
+  <p>Turn your phone sideways to play</p>
+  <button id="bRotateGo" class="btn ghost">Play anyway</button>
+</div>
+
+<script src="js/core.js"></script>
+<script src="js/audio.js"></script>
+<script src="js/art.js"></script>
+<script src="js/scene.js"></script>
+<script src="js/fx.js"></script>
+<script src="js/fight.js"></script>
+<script src="js/fightai.js"></script>
+<script src="js/pad.js"></script>
+<script src="js/input.js"></script>
+<script src="js/view.js"></script>
+<script src="js/main.js"></script>
+</body>
+</html>
