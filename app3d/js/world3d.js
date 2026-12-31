@@ -4,17 +4,17 @@
 import * as THREE from 'three';
 import { GLTFLoader } from './three/GLTFLoader.js';
 import { mergeGeometries } from './three/BufferGeometryUtils.js';
+import { Body, Rig, buildFighter, stillPose } from './fighters3d.js';
 
 const SG = window.SG;
 const { W, GROUND } = SG;
 const gx = (x) => (x - W / 2) / 100;
-const TAU = Math.PI * 2;
 const FOV = 38;
-const ZAXIS = new THREE.Vector3(0, 0, 1);
-const LEAN = new THREE.Quaternion();
 const SIGNS = ['Gye Nyame Provisions', 'Blessed Hands Barbering', 'Auntie Esi Waakye', 'Fast Fingers Phone Repairs', 'Sweet Mother Bakery', 'Chale Cool Spot'];
 const SIGN_COLORS = ['#fff4d6', '#ffffff', '#fff0f0', '#eafff4', '#fff8e1', '#e9f3ff'];
 const INK = ['#8a1f22', '#c0312b', '#1f6b45', '#2f2a7a', '#9b4a12', '#1d4f8f'];
+
+const SRGB = Uint8Array.from({ length: 256 }, (_, i) => Math.round(255 * new THREE.Color(i / 255, 0, 0).convertLinearToSRGB().r));
 
 // ---------- Loading ----------
 export async function loadModels(onProgress) {
@@ -36,7 +36,7 @@ export async function loadModels(onProgress) {
   return out;
 }
 
-// A three-step light ramp gives the cel-shaded, painted look.
+// A three-step light ramp gives the street its cel-shaded, painted look.
 function toonRamp() {
   const d = new Uint8Array([105, 105, 105, 255, 178, 178, 178, 255, 255, 255, 255, 255]);
   const t = new THREE.DataTexture(d, 3, 1, THREE.RGBAFormat);
@@ -56,7 +56,7 @@ function outlineMat(width) {
   });
 }
 
-// Merge every mesh hanging directly on a node into one mesh with vertex colours.
+// Give a street part its flat colour as vertex colours, so the parts can be merged.
 function bakeColors(geo, color, emissive) {
   const g = geo.index ? geo.toNonIndexed() : geo.clone();
   const n = g.attributes.position.count;
@@ -71,297 +71,6 @@ function bakeColors(geo, color, emissive) {
   g.setAttribute('color', new THREE.BufferAttribute(c, 3));
   return g;
 }
-function mergeChildren(node, filter) {
-  const geos = [];
-  const kill = [];
-  node.updateMatrixWorld(true);
-  for (const ch of node.children) {
-    if (!ch.isMesh || (filter && !filter(ch))) continue;
-    const m = ch.material;
-    const g = bakeColors(ch.geometry, m.color, m.emissive);
-    g.applyMatrix4(ch.matrix);
-    geos.push(g);
-    kill.push(ch);
-  }
-  for (const k of kill) node.remove(k);
-  return geos.length ? mergeGeometries(geos, false) : null;
-}
-
-// ---------- Fighters ----------
-const JOINTS = ['root', 'hips', 'torso', 'head', 'shN', 'elN', 'shB', 'elB', 'hipN', 'knN', 'hipB', 'knB'];
-
-function buildTemplate(src, id, ramp) {
-  const root = src.getObjectByName(`${id}_root`);
-  root.position.set(0, 0, 0);
-  root.updateMatrixWorld(true);
-  const J = {};
-  for (const j of JOINTS) J[j] = root.getObjectByName(`${id}_${j}`) || null;
-  const info = { id, legs: !!J.knN && J.knN.children.some((c) => c.isMesh), hand: new THREE.Vector3(0, -0.25, 0) };
-  // Eyes are kept apart so they can blink and squint.
-  const eyeGeos = [];
-  const head = J.head;
-  for (const ch of [...head.children]) {
-    if (ch.isMesh && /_eye|_pupil/.test(ch.name)) {
-      const g = bakeColors(ch.geometry, ch.material.color);
-      g.applyMatrix4(ch.matrix);
-      eyeGeos.push(g);
-      head.remove(ch);
-    }
-  }
-  const mat = new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: ramp });
-  const parts = [];
-  for (const j of JOINTS) {
-    const node = J[j];
-    if (!node) continue;
-    const g = mergeChildren(node);
-    if (!g) continue;
-    const mesh = new THREE.Mesh(g, mat);
-    mesh.name = `${id}_${j}_mesh`;
-    mesh.castShadow = true;
-    node.add(mesh);
-    parts.push(mesh);
-    if (j === 'elN') {
-      g.computeBoundingBox();
-      info.hand.set((g.boundingBox.min.x + g.boundingBox.max.x) / 2, g.boundingBox.min.y + 0.06, (g.boundingBox.min.z + g.boundingBox.max.z) / 2);
-    }
-  }
-  if (eyeGeos.length) {
-    const g = mergeGeometries(eyeGeos, false);
-    g.computeBoundingBox();
-    const c = new THREE.Vector3();
-    g.boundingBox.getCenter(c);
-    g.translate(-c.x, -c.y, -c.z);
-    const eyes = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true }));
-    eyes.name = `${id}_eyes`;
-    eyes.position.copy(c);
-    head.add(eyes);
-  }
-  // Rest positions for the pose code.
-  info.rest = {};
-  for (const j of JOINTS) if (J[j]) info.rest[j] = J[j].position.clone();
-  if (J.hipN && J.knN) {
-    info.thigh = J.knN.position.length();
-    const knee = J.knN;
-    let foot = 0.1;
-    const shin = knee.children.find((c) => c.isMesh);
-    if (shin) {
-      shin.geometry.computeBoundingBox();
-      foot = -shin.geometry.boundingBox.min.y;
-    }
-    info.shin = foot;
-  }
-  root.parent && root.parent.remove(root);
-  return { root, info };
-}
-
-// One fighter in the scene: its own copy of the model, materials and props.
-class Body {
-  constructor(tpl, world, side) {
-    this.world = world;
-    this.info = tpl.info;
-    this.root = tpl.root.clone(true);
-    this.side = side;
-    this.J = {};
-    for (const j of JOINTS) this.J[j] = this.root.getObjectByName(`${tpl.info.id}_${j}`);
-    this.eyes = this.root.getObjectByName(`${tpl.info.id}_eyes`);
-    // Own materials so a fighter can flash white or turn icy on its own.
-    this.mat = new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: world.ramp });
-    this.outline = outlineMat(0.011);
-    const meshes = [];
-    this.root.traverse((o) => {
-      if (o.isMesh && o !== this.eyes) meshes.push(o);
-    });
-    for (const o of meshes) {
-      o.material = this.mat;
-      o.castShadow = true;
-      if (world.quality >= 1) {
-        const ol = new THREE.Mesh(o.geometry, this.outline);
-        ol.name = 'outline';
-        o.add(ol);
-      }
-    }
-    if (this.eyes) {
-      this.eyes.material = this.eyes.material.clone();
-      if (world.quality >= 1) {
-        const ol = new THREE.Mesh(this.eyes.geometry, this.outline);
-        this.eyes.add(ol);
-      }
-    }
-    // Snowball held in the hand while winding up a throw.
-    this.ball = new THREE.Mesh(world.ballGeo, world.snowMat);
-    this.ball.scale.setScalar(0.1);
-    this.ball.position.copy(this.info.hand);
-    this.J.elN.add(this.ball);
-    // Ice shield while blocking, and the ice block on a knockout.
-    this.shield = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.42, 0.06, 6), new THREE.MeshPhongMaterial({ color: '#bfeaff', emissive: '#3a7fb0', transparent: true, opacity: 0.5, shininess: 120, depthWrite: false }));
-    this.shield.rotation.z = Math.PI / 2;
-    world.scene.add(this.shield);
-    this.ice = new THREE.Mesh(world.iceGeo, world.iceMat);
-    world.scene.add(this.ice);
-    this.blob = new THREE.Mesh(world.blobGeo, world.blobMat);
-    this.blob.rotation.x = -Math.PI / 2;
-    this.blob.renderOrder = 1;
-    world.scene.add(this.blob);
-    world.scene.add(this.root);
-    this.yaw = side ? Math.PI + 0.38 : -0.38;
-  }
-  dispose() {
-    const s = this.world.scene;
-    s.remove(this.root, this.shield, this.ice, this.blob);
-    this.mat.dispose();
-    this.outline.dispose();
-  }
-  update(p, m, dt) {
-    const J = this.J, info = this.info, k = p.atk;
-    const hidden = p.buried || (m.finish && m.finish.tgt === p && m.finish.thud);
-    this.root.visible = !hidden;
-    const x = gx(p.x), y = p.y / 100;
-    this.root.position.set(x, y, 0);
-    const want = p.facing > 0 ? -0.38 : Math.PI + 0.38;
-    let dy = want - this.yaw;
-    while (dy > Math.PI) dy -= TAU;
-    while (dy < -Math.PI) dy += TAU;
-    this.yaw += dy * Math.min(1, dt * 14);
-    // Lean the whole fighter around the feet, as in the flat game.
-    this.root.rotation.set(0, this.yaw, 0);
-    this.root.quaternion.multiply(LEAN.setFromAxisAngle(ZAXIS, -p.tilt));
-    const sq = p.sq;
-    const dv = 1 - p.duck * (1 - p.c.duckVis);
-    this.root.scale.set((2 - sq) * (1 + (1 - dv) * 0.25), sq * (info.legs ? 1 : dv), (2 - sq));
-    // Joints
-    const t = m.clock + this.side * 1.7;
-    for (const j of JOINTS) if (J[j] && j !== 'root') {
-      J[j].rotation.set(0, 0, 0);
-      J[j].position.copy(info.rest[j]);
-      J[j].scale.set(1, 1, 1);
-    }
-    const st = p.state;
-    const ph = k ? (k.t < k.a.start ? 'start' : k.t < k.a.start + (k.a.active || 0) ? 'active' : 'rec') : null;
-    const melee = k && (k.type === 'punch' || k.type === 'punch2' || k.type === 'hook' || k.type === 'fin' || k.type === 'upper' || (info.id === 'nana' && (k.type === 'kick' || k.type === 'sweep' || k.type === 'airkick')));
-    const throwing = k && (k.type === 'toss' || k.type === 'lob' || k.type === 'boulder');
-    // Front (near) arm: guard by default, strikes and throws follow the flat game's arm angle.
-    let shN = 0.55, elN = 1.9, shB = 0.75, elB = 1.75, stretch = 0;
-    const breath = Math.sin(t * 2.4) * 0.05;
-    if (st === 'idle' || st === 'walk') {
-      shN += breath;
-      shB -= breath;
-      if (st === 'walk') {
-        shN += Math.sin(p.walk) * 0.18;
-        shB -= Math.sin(p.walk) * 0.18;
-      }
-    }
-    if (st === 'block') {
-      shN = 1.35; elN = 1.7; shB = 1.45; elB = 1.6;
-    } else if (st === 'jump') {
-      shN = 2.2; elN = 0.6; shB = 1.4; elB = 0.9;
-    } else if (st === 'duck') {
-      shN = 0.9 + (p.ammo < 3 ? Math.sin(m.clock * 13) * 0.4 : 0); elN = 1.2; shB = 0.6; elB = 1.4;
-    } else if (st === 'stun' || st === 'down' || st === 'ko') {
-      shN = 2.5; elN = 0.5; shB = 2.2; elB = 0.6;
-    } else if (st === 'win') {
-      shN = 2.9 + Math.sin(m.clock * 11) * 0.3; elN = 0.3; shB = 2.7 - Math.sin(m.clock * 11) * 0.3; elB = 0.3;
-    } else if (melee || throwing) {
-      shN = p.arm;
-      elN = melee ? (1 - p.punch) * 1.7 + 0.05 : 0.35;
-      stretch = melee ? p.punch * 0.32 : 0;
-      shB = melee ? 0.35 : 0.9;
-      elB = 1.9;
-    } else if (k && (k.type === 'kick' || k.type === 'sweep' || k.type === 'airkick' || k.type === 'slide')) {
-      shN = 0.2; elN = 0.8; shB = 1.3; elB = 1.2;
-    }
-    J.shN.rotation.z = shN;
-    J.elN.rotation.z = elN;
-    J.shN.scale.y = 1 + stretch;
-    J.shB.rotation.z = shB;
-    J.elB.rotation.z = elB;
-    this.ball.visible = !!(throwing && !k.spawned && !hidden) || (st === 'idle' && p.ammo > 0 && false);
-    this.ball.scale.setScalar(k && k.type === 'boulder' ? 0.28 : k && k.type === 'lob' ? 0.13 : 0.1);
-    // Legs: walk cycle, crouch and kicks.
-    if (info.legs && J.hipN) {
-      let aN = 0, bN = 0, aB = 0, bB = 0;
-      if (st === 'walk') {
-        const w = p.walk;
-        aN = Math.sin(w) * 0.55;
-        aB = -Math.sin(w) * 0.55;
-        bN = -Math.max(0, Math.sin(w + 1.2)) * 0.9;
-        bB = -Math.max(0, -Math.sin(w + 1.2)) * 0.9;
-      } else if (st === 'jump') {
-        aN = 0.9; bN = -1.4; aB = 0.3; bB = -1.2;
-      }
-      // Crouch: thighs forward, shins back, hips drop so the feet stay on the snow.
-      const d = p.duck;
-      if (d > 0.01) {
-        const a = 1.05 * d;
-        aN = aB = a;
-        bN = bB = -(a + 0.25 * d) - 0.2 * d;
-      }
-      if (k && (k.type === 'kick' || k.type === 'sweep' || k.type === 'airkick' || k.type === 'slide')) {
-        aN = p.kick * 1.55;
-        bN = -(1 - p.kext) * 1.9;
-        if (k.type === 'sweep') aB = 1.1;
-        J.hipN.scale.y = 1 + p.kext * 0.22;
-      }
-      J.hipN.rotation.z = aN;
-      J.knN.rotation.z = bN;
-      J.hipB.rotation.z = aB;
-      J.knB.rotation.z = bB;
-      // Keep the standing foot on the ground.
-      const L1 = info.thigh, L2 = info.shin;
-      const h = (a, b) => L1 * Math.cos(a) + L2 * Math.cos(a + b);
-      const rest = L1 + L2;
-      const kicking = k && (k.type === 'kick' || k.type === 'sweep');
-      const stand = kicking ? h(aB, bB) : Math.max(h(aN, bN), h(aB, bB));
-      if (st !== 'jump' && !(k && k.type === 'airkick')) J.hips.position.y = info.rest.hips.y - (rest - stand);
-    } else if (J.hips) {
-      // Snowman and penguin: bob and waddle instead of legs.
-      if (st === 'walk') {
-        J.hips.position.y = info.rest.hips.y + Math.abs(Math.sin(p.walk)) * 0.05;
-        this.root.rotateX(Math.sin(p.walk) * 0.12);
-      }
-      if (info.id === 'pip' && J.hipN) {
-        J.hipN.rotation.z = st === 'walk' ? Math.sin(p.walk) * 0.5 : 0;
-        J.hipB.rotation.z = st === 'walk' ? -Math.sin(p.walk) * 0.5 : 0;
-        if (k && (k.type === 'kick' || k.type === 'sweep' || k.type === 'airkick' || k.type === 'slide')) {
-          J.hipN.rotation.z = p.kick * 1.5;
-          J.hipN.scale.y = 1 + p.kext * 1.6;
-        }
-      }
-    }
-    // Breathing, head and face
-    J.torso.scale.y = 1 + Math.sin(t * 2.4) * 0.012;
-    J.head.rotation.z = st === 'stun' ? 0.35 : st === 'down' ? 0.2 : Math.sin(t * 1.3) * 0.04;
-    if (this.eyes) {
-      const blink = p.blink || p.frozen ? 0.12 : p.hurt > 0.3 ? 0.35 : 1;
-      this.eyes.scale.y = blink;
-    }
-    // Colour: white flash on a hit, icy blue when frozen.
-    const fl = p.flash, fr = p.frozen ? Math.min(1, p.freezeT * 2.5) : 0;
-    this.mat.emissive.setRGB(fl * 0.7 + fr * 0.15, fl * 0.7 + fr * 0.35, fl * 0.7 + fr * 0.55);
-    this.mat.color.setRGB(1 - fr * 0.25, 1 - fr * 0.05, 1);
-    this.outline.uniforms.uColor.value.copy(this.world.inkColor);
-    // Shield, ice and the soft shadow under the feet
-    const sh = st === 'block' ? 0.45 + p.shield * 0.4 : p.shield * 0.6;
-    this.shield.visible = sh > 0.03 && !hidden;
-    if (this.shield.visible) {
-      this.shield.position.set(x + p.facing * (p.c.w * 0.012 + 0.25), y + p.c.h * 0.0058, 0.15);
-      this.shield.material.opacity = sh;
-      this.shield.rotation.y = Math.sin(m.clock * 3) * 0.1;
-    }
-    this.ice.visible = p.frozen && !p.buried;
-    if (this.ice.visible) {
-      const g = SG.ease.outBack(Math.min(1, p.freezeT * 2.5));
-      this.ice.position.set(x, y + (p.c.h / 100) * 0.55 * g, 0);
-      this.ice.scale.set(1.1 * g, (p.c.h / 100) * 1.12 * g, 1.0 * g);
-      this.ice.rotation.y = 0.15;
-    }
-    this.blob.position.set(x, 0.012, 0);
-    const lift = Math.min(1, p.y / 250);
-    this.blob.scale.setScalar(0.9 * (p.c.w / 41) * (1 - lift * 0.4));
-    this.blob.material.opacity = 0.35 * (1 - lift * 0.6);
-    this.blob.visible = !hidden;
-  }
-}
-
 // ---------- Finishers in 3D ----------
 class Finisher {
   constructor(world, f) {
@@ -544,14 +253,15 @@ export class World {
     this.iceGeo.translate(0, 0, 0);
     this.iceMat = new THREE.MeshPhongMaterial({ color: '#bfe8ff', emissive: '#2e6a9a', specular: '#ffffff', shininess: 140, transparent: true, opacity: 0.55, depthWrite: false });
     this.blobGeo = new THREE.CircleGeometry(0.5, 24);
-    this.blobMat = new THREE.MeshBasicMaterial({ color: '#2b2f6b', transparent: true, opacity: 0.35, depthWrite: false });
+    this.blobMat = new THREE.MeshBasicMaterial({ map: this.glowTex('#2b2450'), transparent: true, depthWrite: false });
     this.lights();
     this.sky();
     this.street(models.street);
     this.drift = models.props.getObjectByName('prop_drift');
     this.drift.position.set(0, 0, 0);
     this.templates = {};
-    for (const id of SG.CHAR_ORDER) this.templates[id] = buildTemplate(models.fighters, id, this.ramp);
+    for (const id of SG.CHAR_ORDER) this.templates[id] = buildFighter(models.fighters, id);
+    this.scene.environment = this.surroundings();
     this.snow();
     this.projPool = [];
     this.pupMeshes = [];
@@ -584,6 +294,33 @@ export class World {
       sc.add(l);
       this.lamps.push(l);
     }
+  }
+  // What the fighters' skin, cloth and metal reflect: a dim violet dusk with the low sun
+  // behind the street, a soft warm light by the camera and pale snow underfoot.
+  surroundings() {
+    const sc = new THREE.Scene();
+    const panel = (color, power, w, h, x, y, z) => {
+      const o = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ color: new THREE.Color(color).multiplyScalar(power), side: THREE.DoubleSide }));
+      o.position.set(x, y, z);
+      o.lookAt(0, 0, 0);
+      sc.add(o);
+    };
+    const dome = new THREE.Mesh(new THREE.SphereGeometry(20, 24, 12), new THREE.MeshBasicMaterial({ color: '#4a4370', side: THREE.BackSide }));
+    sc.add(dome);
+    panel('#cfd6f2', 0.55, 40, 40, 0, -8, 0.01);
+    panel('#ff8a4a', 5, 16, 5, 3, 2, -15);
+    panel('#ffe2c4', 3.2, 8, 8, -9, 8, 10);
+    panel('#8fb0ff', 2, 5, 10, 14, 4, 5);
+    const pm = new THREE.PMREMGenerator(this.renderer);
+    const tex = pm.fromScene(sc, 0.03).texture;
+    pm.dispose();
+    sc.traverse((o) => {
+      if (o.isMesh) {
+        o.geometry.dispose();
+        o.material.dispose();
+      }
+    });
+    return tex;
   }
   sky() {
     const g = new THREE.SphereGeometry(120, 32, 16);
@@ -786,7 +523,7 @@ export class World {
   bind(m) {
     if (this.match === m) return;
     for (const b of this.bodies) b.dispose();
-    this.bodies = m ? m.players.map((p) => new Body(this.templates[p.id], this, p.side)) : [];
+    this.bodies = m ? m.players.map((p) => new Body(this.templates[p.id], this, p.side, gx)) : [];
     if (this.finisher) this.finisher.dispose();
     this.finisher = null;
     this.match = m;
@@ -983,48 +720,33 @@ export class World {
   // A still picture of a fighter, for the score bar and the fighter cards.
   snapshot(id, w, h, head) {
     const r = this.renderer;
-    const rt = new THREE.WebGLRenderTarget(w, h, { samples: 0 });
+    const rt = new THREE.WebGLRenderTarget(w, h, { samples: 4 });
     const scene = new THREE.Scene();
-    scene.add(new THREE.HemisphereLight('#d9d0ff', '#ffffff', 1.6));
-    const l = new THREE.DirectionalLight('#ffe8d0', 2.2);
-    l.position.set(2, 4, 6);
-    scene.add(l);
-    const tpl = this.templates[id];
-    const body = tpl.root.clone(true);
-    const list = [];
-    body.traverse((o) => o.isMesh && list.push(o));
-    const tm = new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: this.ramp });
-    const om = outlineMat(head ? 0.006 : 0.012);
-    for (const o of list) {
-      if (!/eyes/.test(o.name)) o.material = tm;
-      o.add(new THREE.Mesh(o.geometry, om));
-    }
-    // a friendly pose
-    const J = (n) => body.getObjectByName(`${id}_${n}`);
-    J('shN').rotation.z = head ? 0.4 : 2.7;
-    J('elN').rotation.z = head ? 1.6 : 0.4;
-    J('shB').rotation.z = 0.7;
-    J('elB').rotation.z = 1.7;
-    body.rotation.y = head ? -0.75 : -1.0;
-    scene.add(body);
-    const hgt = SG.CHARS[id].h * SG.CS / 100;
-    const cam = new THREE.PerspectiveCamera(head ? 22 : 30, w / h, 0.1, 50);
+    scene.environment = this.scene.environment;
+    scene.add(new THREE.HemisphereLight('#c9c2f0', '#e8dfe6', 0.7));
+    const light = (color, power, x, y, z) => {
+      const l = new THREE.DirectionalLight(color, power);
+      l.position.set(x, y, z);
+      scene.add(l);
+    };
+    light('#ffe6cc', 2.6, -3, 4, 5);
+    light('#ff9a6a', 3, 4, 3, -5);
+    const rig = new Rig(this.templates[id]);
+    stillPose(rig, head ? 'portrait' : 'card');
+    scene.add(rig.root);
+    scene.updateMatrixWorld(true);
+    const cam = new THREE.PerspectiveCamera(head ? 20 : 26, w / h, 0.1, 50);
+    const at = rig.B.head.getWorldPosition(new THREE.Vector3());
+    const big = rig.scale;
     if (head) {
-      const hp = new THREE.Vector3();
-      J('head').getWorldPosition(hp);
-      body.updateMatrixWorld(true);
-      J('head').getWorldPosition(hp);
-      const top = hgt;
-      const cy = hp.y + (top - hp.y) * 0.4;
-      const span = (top - hp.y) * 1.4;
-      const dist = span / (2 * Math.tan((22 * Math.PI) / 360));
-      cam.position.set(dist * 0.38, cy + 0.03, dist * 0.92);
-      cam.lookAt(0.06, cy, 0);
+      at.y += 0.05 * big;
+      cam.position.set(at.x + 0.35, at.y + 0.03, at.z + 1.18 * big);
+      cam.lookAt(at);
     } else {
-      cam.position.set(0.5, hgt * 0.56, hgt * 1.75 + 0.35);
-      cam.lookAt(0, hgt * 0.5, 0);
+      // Every fighter at the same scale, so their sizes compare.
+      cam.position.set(0.4, 1.4, 3.5);
+      cam.lookAt(0.1, 1.4, 0);
     }
-    const prevFog = scene.fog;
     r.setRenderTarget(rt);
     r.setClearColor(0x000000, 0);
     r.clear();
@@ -1033,12 +755,15 @@ export class World {
     r.readRenderTargetPixels(rt, 0, 0, w, h, px);
     r.setRenderTarget(null);
     rt.dispose();
+    rig.dispose();
     const cv = document.createElement('canvas');
     cv.width = w;
     cv.height = h;
     const x = cv.getContext('2d');
     const img = x.createImageData(w, h);
     for (let row = 0; row < h; row++) img.data.set(px.subarray((h - 1 - row) * w * 4, (h - row) * w * 4), row * w * 4);
+    // The renderer hands back linear light here; turn it into screen colours.
+    for (let i = 0; i < img.data.length; i++) if (i % 4 < 3) img.data[i] = SRGB[img.data[i]];
     x.putImageData(img, 0, 0);
     return cv;
   }

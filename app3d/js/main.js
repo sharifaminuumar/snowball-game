@@ -474,7 +474,7 @@ import { World, loadModels } from './world3d.js';
       for (const k in flashes) flashes[k] = Math.max(0, flashes[k] - dt * 5);
       if (done) hintsOn = false;
     }
-    if (screen === 'select') drawPreviews(now / 1000);
+    if ($('select').classList.contains('show')) drawPreviews(now / 1000);
     draw(m, dt);
   }
 
