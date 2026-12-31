@@ -323,9 +323,8 @@
           rate = 30;
           // Strikes snap to full reach on the first active frame, so the limb is out when the hit lands.
           snap = ph === 'active';
-          const nanaKick = this.id === 'nana' && (k.type === 'kick' || k.type === 'sweep' || k.type === 'airkick');
-          if (k.type === 'punch' || k.type === 'punch2' || k.type === 'hook' || nanaKick) {
-            const high = k.type === 'hook' ? 1.95 : nanaKick ? (k.type === 'sweep' ? 1.05 : 1.3) : 1.6;
+          if (k.type === 'punch' || k.type === 'punch2' || k.type === 'hook') {
+            const high = k.type === 'hook' ? 1.95 : 1.6;
             if (ph === 'start') {
               arm = -0.35;
               punch = 0;
@@ -333,7 +332,7 @@
             } else if (ph === 'active') {
               arm = high;
               punch = 1;
-              tilt = nanaKick ? 0.3 : 0.17;
+              tilt = 0.17;
             } else {
               arm = SG.lerp(high - 0.2, 0.5, recU);
               punch = 0.55 * (1 - recU);

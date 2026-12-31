@@ -8,8 +8,8 @@ It runs in the browser as a web app (it can be added to a phone's home screen on
 
 | Folder | What it is |
 | --- | --- |
-| `app3d/` | The current game, in 3D (Three.js). Cel-shaded fighters and street built in Blender, in `app3d/models/`. |
-| `blender/` | `build_assets.py`, the script that builds the 3D models, and the `.blend` files for the fighters, street and props. |
+| `app3d/` | The current game, in 3D (Three.js). Realistic fighters on a painted, cel-shaded street, all built in Blender. The models are in `app3d/models/`. |
+| `blender/` | `fighters/`, the scripts that build the fighters; `build_assets.py`, which builds the street and props; and the `.blend` files for all of them. |
 | `app-2d-dec26/` | The earlier 2D version of the game, kept for reference. |
 
 ## Run it locally
@@ -52,7 +52,9 @@ The finisher is ready when the other fighter is under a fifth of their life: get
 
 ## Rebuilding the 3D models
 
-`blender/build_assets.py` builds `fighters.glb`, `street.glb` and `props.glb` (and matching `.blend` files) with Blender 5.3. Run it with Blender's Python and give it the folder to write to:
+You need Blender 5.3.
+
+**Street and props.** `blender/build_assets.py` builds `street.glb` and `props.glb` (and matching `.blend` files) in the folder you give it:
 
 ```
 blender --background --python blender/build_assets.py -- app3d/models
@@ -60,8 +62,37 @@ blender --background --python blender/build_assets.py -- app3d/models
 
 The `.blend` files land in that folder too; move them to `blender/` if you want to keep them.
 
-Open the `.blend` files in Blender to edit the models by hand, then export them to `app3d/models/` as glTF binary (`.glb`).
+**Fighters.** The scripts in `blender/fighters/` start from MakeHuman's free body data, shape each fighter, dress them, paint their textures and join them to a skeleton:
+
+| Script | What it does |
+| --- | --- |
+| `cast.py` | Each fighter's build, height and face. |
+| `outfits.py` | Hair, clothes and accessories. |
+| `paint.py` | Skin, cloth, leather, metal and snow textures. |
+| `human.py` | Reads the MakeHuman body. |
+| `build.py` | Builds one fighter. |
+| `export.py` | Puts all three into `fighters.glb` and `fighters.blend`. |
+
+1. Get the `src/mpfb/data` folder from [MPFB2](https://github.com/makehumancommunity/mpfb2) and set the `MH_DATA` environment variable to where it is.
+2. Build each fighter into a work folder outside the project (about a minute each):
+
+   ```
+   blender -b --factory-startup -P blender/fighters/build.py -- kofi WORK
+   blender -b --factory-startup -P blender/fighters/build.py -- pip WORK
+   blender -b --factory-startup -P blender/fighters/build.py -- nana WORK
+   ```
+3. Join them into the game's files:
+
+   ```
+   blender -b --factory-startup -P blender/fighters/export.py -- WORK app3d/models/fighters.glb blender/fighters.blend
+   ```
+
+The poses for standing, walking, punching, kicking and so on are in `app3d/js/fighters3d.js`.
+
+When any game file changes, bump `VERSION` in `app3d/sw.js` so phones fetch the new one.
 
 ## Credits
 
 Three.js is included in `app3d/js/three/` under its MIT licence (see `LICENSE.txt` there).
+
+The fighters' bodies are made from [MakeHuman](http://www.makehumancommunity.org/) base mesh and shape data, which is free to use under CC0. The characters, clothes and textures are original to this game.
